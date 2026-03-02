@@ -1,0 +1,113 @@
+services:
+
+  # ------------------------------------------------------------------
+  # Nginx — public entrypoint, TLS termination, reverse proxy
+  # ------------------------------------------------------------------
+  nginx:
+    image: nginx:1.27-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - certbot-conf:/etc/letsencrypt
+      - certbot-www:/var/www/certbot
+    depends_on:
+      - auth-service
+      - ml-service
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------
+  # Spring Boot auth service
+  # ------------------------------------------------------------------
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    environment:
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-pickpredict}
+      DB_USER: ${DB_USER:-pickpredict}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRY_MS: ${JWT_EXPIRY_MS:-900000}
+    expose:
+      - "8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+    networks:
+      - backend
+
+  # ------------------------------------------------------------------
+  # FastAPI ML service
+  # ------------------------------------------------------------------
+  ml-service:
+    build:
+      context: ./ml-service
+      dockerfile: Dockerfile
+    environment:
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_NAME: ${DB_NAME:-pickpredict}
+      DB_USER: ${DB_USER:-pickpredict}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      SYNC_SECRET: ${SYNC_SECRET}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      AWS_S3_BUCKET: ${AWS_S3_BUCKET:-pick-predict-ai-assets}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+    restart: unless-stopped
+    networks:
+      - backend
+
+  # ------------------------------------------------------------------
+  # Local dev postgres — only starts when --profile dev is used.
+  # In production, DB_HOST points to RDS and this service is skipped.
+  # ------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["dev"]
+    environment:
+      POSTGRES_DB: ${DB_NAME:-pickpredict}
+      POSTGRES_USER: ${DB_USER:-pickpredict}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-changeme}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-pickpredict} -d ${DB_NAME:-pickpredict}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - backend
+
+  # ------------------------------------------------------------------
+  # Certbot — cert renewal (one-shot via init-letsencrypt.sh; renew via cron)
+  # ------------------------------------------------------------------
+  certbot:
+    image: certbot/certbot:latest
+    volumes:
+      - certbot-conf:/etc/letsencrypt
+      - certbot-www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"
+
+volumes:
+  postgres-data:
+  certbot-conf:
+  certbot-www:
+
+networks:
+  backend:
+    driver: bridge

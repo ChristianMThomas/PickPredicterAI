@@ -1,0 +1,46 @@
+# ── Secrets ──────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── Java / Maven ──────────────────────────────────────────────
+target/
+*.jar
+*.class
+*.war
+*.iml
+
+# ── Python ────────────────────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+venv/
+.venv/
+dist/
+build/
+.Python
+
+# ── ML model artifacts (stored in S3) ─────────────────────────
+*.pkl
+*.joblib
+
+# ── Docker local overrides ────────────────────────────────────
+docker-compose.override.yml
+docker-compose.local.yml
+
+# ── Let's Encrypt / TLS ───────────────────────────────────────
+certbot/
+*.key
+*.crt
+
+# ── Logs ──────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── IDE / OS ──────────────────────────────────────────────────
+.idea/
+.vscode/
+*.DS_Store
+Thumbs.db

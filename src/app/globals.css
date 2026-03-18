@@ -54,6 +54,19 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* ── Select / Option dark mode fix ────────────── */
+/* Native <option> popups ignore CSS on most browsers, so we override the
+   select element itself and force the OS to inherit a readable scheme.    */
+.dark select {
+  background-color: #1e293b;
+  color: #f1f5f9;
+  color-scheme: dark;
+}
+.dark select option {
+  background-color: #1e293b;
+  color: #f1f5f9;
+}
+
 /* ── Scrollbar (dark mode) ─────────────────────── */
 ::-webkit-scrollbar {
   width: 6px;

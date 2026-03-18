@@ -80,10 +80,17 @@ class PropPredictor:
             except Exception as exc:
                 logger.warning("Model inference failed: %s. Using heuristic.", exc)
 
-        # Heuristic fallback
+        # Heuristic fallback — use line_vs_avg (player_avg - line) with a
+        # sigmoid so the direction and magnitude of the line actually matter.
+        import math
+        line_vs_avg = features.get("line_vs_avg", 0.0)
+        std         = max(features.get("stat_last5_std", 3.0), 1.0)
+        z           = line_vs_avg / std          # z-score: how far avg is from line
+        over_prob   = round(1.0 / (1.0 + math.exp(-z)), 4)
+        under_prob  = round(1.0 - over_prob, 4)
         return {
-            "over_probability":  0.55,
-            "under_probability": 0.45,
-            "recommendation":    "OVER",
-            "confidence":        0.55,
+            "over_probability":  over_prob,
+            "under_probability": under_prob,
+            "recommendation":    "OVER" if over_prob >= 0.5 else "UNDER",
+            "confidence":        round(max(over_prob, under_prob), 4),
         }

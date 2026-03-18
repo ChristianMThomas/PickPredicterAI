@@ -1,84 +1,113 @@
 -- PickPredictAI — authoritative schema
--- Run once against a fresh database (RDS or local dev postgres).
--- JPA ddl-auto=none; FastAPI uses raw SQL; all entities derive column names from here.
+-- Authentication handled by Firebase; user identity = Firebase UID (up to 128 chars).
 
-CREATE EXTENSION IF NOT EXISTS "pgcrypto";  -- for gen_random_uuid()
-
--- ------------------------------------------------------------
--- users
--- ------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS users (
-    id            UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    email         VARCHAR(255) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 -- ------------------------------------------------------------
--- refresh_tokens
--- ------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS refresh_tokens (
-    id           UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id      UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    token_hash   VARCHAR(255) NOT NULL UNIQUE,   -- BCrypt hash of UUID token
-    expires_at   TIMESTAMPTZ NOT NULL,
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id   ON refresh_tokens(user_id);
-CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires_at ON refresh_tokens(expires_at);
-
--- ------------------------------------------------------------
--- games
+-- games  (game schedule reference — kept for historical compat)
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS games (
-    id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    external_id     VARCHAR(50) NOT NULL UNIQUE,  -- TheSportsDB event ID
-    sport           VARCHAR(50) NOT NULL,          -- e.g. 'NBA', 'NFL'
-    home_team       VARCHAR(100) NOT NULL,
-    away_team       VARCHAR(100) NOT NULL,
-    game_time       TIMESTAMPTZ NOT NULL,
-    status          VARCHAR(20)  NOT NULL DEFAULT 'scheduled',  -- scheduled | live | final
-    home_score      INTEGER,
-    away_score      INTEGER,
-    -- Pre-computed stats consumed by ML model at prediction time
-    home_win_rate   NUMERIC(5,4),   -- 0.0000–1.0000
-    away_win_rate   NUMERIC(5,4),
-    home_avg_score  NUMERIC(6,2),
-    away_avg_score  NUMERIC(6,2),
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    id          UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    external_id VARCHAR(50) NOT NULL UNIQUE,
+    sport       VARCHAR(50) NOT NULL,
+    home_team   VARCHAR(100) NOT NULL,
+    away_team   VARCHAR(100) NOT NULL,
+    game_time   TIMESTAMPTZ NOT NULL,
+    status      VARCHAR(20)  NOT NULL DEFAULT 'scheduled',
+    home_score  INTEGER,
+    away_score  INTEGER,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_games_sport  ON games(sport);
-CREATE INDEX IF NOT EXISTS idx_games_status ON games(status);
+CREATE INDEX IF NOT EXISTS idx_games_sport     ON games(sport);
+CREATE INDEX IF NOT EXISTS idx_games_status    ON games(status);
 CREATE INDEX IF NOT EXISTS idx_games_game_time ON games(game_time);
 
 -- ------------------------------------------------------------
--- predictions
+-- players
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS players (
+    player_id    SERIAL      PRIMARY KEY,
+    name         VARCHAR(100) NOT NULL,
+    sport        VARCHAR(10)  NOT NULL DEFAULT 'NBA',
+    team         VARCHAR(50),
+    position     VARCHAR(10),
+    external_ids JSONB,       -- {'nba_api_id': 123, 'bdl_id': 456}
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_players_name  ON players(name);
+CREATE INDEX IF NOT EXISTS idx_players_sport ON players(sport);
+
+-- ------------------------------------------------------------
+-- player_game_logs  (box-score rows per player per game)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS player_game_logs (
+    id          SERIAL      PRIMARY KEY,
+    player_id   INT         NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
+    game_date   DATE        NOT NULL,
+    season      VARCHAR(10),           -- '2024-25'
+    sport       VARCHAR(10) NOT NULL DEFAULT 'NBA',
+    opponent    VARCHAR(50),
+    is_home     BOOLEAN,
+    stats       JSONB,                 -- {'pts': 28, 'reb': 7, 'ast': 5, 'min': 34}
+    source      VARCHAR(50),           -- 'nba_api', 'balldontlie'
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_player_game UNIQUE (player_id, game_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_game_logs_player_date ON player_game_logs(player_id, game_date);
+
+-- ------------------------------------------------------------
+-- prop_lines  (live + historical prop lines from Odds API)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS prop_lines (
+    id            SERIAL       PRIMARY KEY,
+    player_id     INT          NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
+    game_date     DATE         NOT NULL,
+    prop_type     VARCHAR(50)  NOT NULL,   -- 'points', 'rebounds', 'assists'
+    line          DECIMAL(5,1) NOT NULL,
+    bookmaker     VARCHAR(50),             -- 'draftkings', 'fanduel', 'betmgm'
+    over_odds     INT,                     -- American odds e.g. -115
+    under_odds    INT,
+    snapshot_time TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_prop_lines_player_date ON prop_lines(player_id, game_date);
+
+-- ------------------------------------------------------------
+-- injury_reports
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS injury_reports (
+    id          SERIAL      PRIMARY KEY,
+    player_id   INT         NOT NULL REFERENCES players(player_id) ON DELETE CASCADE,
+    status      VARCHAR(20),   -- 'OUT', 'GTD', 'QUESTIONABLE', 'AVAILABLE'
+    reason      VARCHAR(200),
+    report_date DATE,
+    source      VARCHAR(50),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_injury_reports_player ON injury_reports(player_id, report_date);
+
+-- ------------------------------------------------------------
+-- predictions  (user prop picks + model output)
+-- user_id = Firebase UID — no FK; Firebase is source of truth
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS predictions (
-    id               UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id          UUID        NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    game_id          UUID        NOT NULL REFERENCES games(id) ON DELETE CASCADE,
-    predicted_winner VARCHAR(10) NOT NULL CHECK (predicted_winner IN ('home', 'away')),
-    confidence       NUMERIC(5,4),               -- model confidence 0.0000–1.0000
-    is_correct       BOOLEAN,                    -- set after game goes final
-    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT uq_predictions_user_game UNIQUE (user_id, game_id)
+    id               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          VARCHAR(128) NOT NULL,
+    player_id        INT          REFERENCES players(player_id) ON DELETE SET NULL,
+    game_date        DATE,
+    prop_type        VARCHAR(50),           -- 'points', 'rebounds', 'assists'
+    line             DECIMAL(5,1),
+    over_probability DECIMAL(5,4),
+    recommendation   VARCHAR(10)  CHECK (recommendation IN ('OVER', 'UNDER')),
+    actual_value     DECIMAL(6,1),          -- filled after game
+    was_correct      BOOLEAN,               -- filled after game
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS idx_predictions_user_id ON predictions(user_id);
-CREATE INDEX IF NOT EXISTS idx_predictions_game_id ON predictions(game_id);
-
--- ------------------------------------------------------------
--- Sample seed data (dev only — safe to run multiple times due to ON CONFLICT)
--- ------------------------------------------------------------
-INSERT INTO games (external_id, sport, home_team, away_team, game_time, status,
-                   home_win_rate, away_win_rate, home_avg_score, away_avg_score)
-VALUES
-    ('TSDB_001', 'NBA', 'Los Angeles Lakers', 'Golden State Warriors',
-     now() + interval '2 days', 'scheduled', 0.5500, 0.5800, 112.30, 115.10),
-    ('TSDB_002', 'NFL', 'Kansas City Chiefs', 'Buffalo Bills',
-     now() + interval '5 days', 'scheduled', 0.6200, 0.5900, 27.40, 26.80)
-ON CONFLICT (external_id) DO NOTHING;
+CREATE INDEX IF NOT EXISTS idx_predictions_player_date ON predictions(player_id, game_date);

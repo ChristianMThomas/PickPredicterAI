@@ -9,35 +9,11 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ${NGINX_CONF:-./nginx/nginx.conf}:/etc/nginx/nginx.conf:ro
       - certbot-conf:/etc/letsencrypt
       - certbot-www:/var/www/certbot
     depends_on:
-      - auth-service
       - ml-service
-    restart: unless-stopped
-
-  # ------------------------------------------------------------------
-  # Spring Boot auth service
-  # ------------------------------------------------------------------
-  auth-service:
-    build:
-      context: ./auth-service
-      dockerfile: Dockerfile
-    environment:
-      DB_HOST: ${DB_HOST:-postgres}
-      DB_PORT: ${DB_PORT:-5432}
-      DB_NAME: ${DB_NAME:-pickpredict}
-      DB_USER: ${DB_USER:-pickpredict}
-      DB_PASSWORD: ${DB_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET}
-      JWT_EXPIRY_MS: ${JWT_EXPIRY_MS:-900000}
-    expose:
-      - "8080"
-    depends_on:
-      postgres:
-        condition: service_healthy
-        required: false
     restart: unless-stopped
     networks:
       - backend
@@ -55,12 +31,20 @@ services:
       DB_NAME: ${DB_NAME:-pickpredict}
       DB_USER: ${DB_USER:-pickpredict}
       DB_PASSWORD: ${DB_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET}
       SYNC_SECRET: ${SYNC_SECRET}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       AWS_S3_BUCKET: ${AWS_S3_BUCKET:-pick-predict-ai-assets}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      # Firebase Admin SDK — set ONE of these:
+      #   FIREBASE_SERVICE_ACCOUNT_PATH  path to mounted service account JSON
+      #   FIREBASE_CREDENTIALS_JSON      raw service account JSON string
+      FIREBASE_SERVICE_ACCOUNT_PATH: ${FIREBASE_SERVICE_ACCOUNT_PATH:-}
+      FIREBASE_CREDENTIALS_JSON: ${FIREBASE_CREDENTIALS_JSON:-}
+      FIREBASE_DISABLED: ${FIREBASE_DISABLED:-false}
+    volumes:
+      # Mount service account file if using FIREBASE_SERVICE_ACCOUNT_PATH
+      - ${FIREBASE_SERVICE_ACCOUNT_PATH:-/dev/null}:${FIREBASE_SERVICE_ACCOUNT_PATH:-/dev/null}:ro
     expose:
       - "8000"
     depends_on:
@@ -94,7 +78,7 @@ services:
       - backend
 
   # ------------------------------------------------------------------
-  # Certbot — cert renewal (one-shot via init-letsencrypt.sh; renew via cron)
+  # Certbot — cert renewal
   # ------------------------------------------------------------------
   certbot:
     image: certbot/certbot:latest

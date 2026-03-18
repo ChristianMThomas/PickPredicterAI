@@ -76,3 +76,6 @@ CLAUDE.md
 **/.idea/
 **/.vscode/
 **/Thumbs.db
+
+# Jupyter
+**/.ipynb_checkpoints/

@@ -51,7 +51,7 @@ export default function Hero() {
       {/* CTA buttons */}
       <div className="mt-10 flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
         <Link
-          href="/predictions"
+          href="/picks"
           className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-8 py-3.5 text-base font-semibold text-white shadow-lg transition-all duration-200 hover:bg-indigo-500 hover:shadow-indigo-500/40 hover:shadow-xl active:scale-95 glow"
         >
           View Predictions

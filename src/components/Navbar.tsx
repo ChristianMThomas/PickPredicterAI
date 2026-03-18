@@ -3,11 +3,12 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useTheme } from '@/providers/ThemeProvider';
+import { useAuth } from '@/providers/AuthProvider';
 
 const navLinks = [
   { href: '/',        label: 'Home'    },
+  { href: '/picks',   label: 'Picks'   },
   { href: '/about',   label: 'About'   },
-  { href: '/contact', label: 'Contact' },
 ];
 
 function SunIcon() {
@@ -38,6 +39,7 @@ function MoonIcon() {
 
 export default function Navbar() {
   const { theme, toggle } = useTheme();
+  const { isAuthenticated, isLoading, logout } = useAuth();
   const pathname = usePathname();
 
   return (
@@ -94,13 +96,34 @@ export default function Navbar() {
             {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
           </button>
 
-          {/* CTA */}
-          <Link
-            href="/contact"
-            className="hidden md:inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-all duration-200 hover:bg-indigo-500 hover:shadow-lg hover:shadow-indigo-500/30 active:scale-95"
-          >
-            Get Started
-          </Link>
+          {/* Auth CTA */}
+          {!isLoading && (
+            isAuthenticated ? (
+              <button
+                onClick={() => logout()}
+                className="hidden md:inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition-all duration-200 hover:bg-white/5 active:scale-95"
+                style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+              >
+                Log Out
+              </button>
+            ) : (
+              <div className="hidden md:flex items-center gap-2">
+                <Link
+                  href="/login"
+                  className="rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-200 hover:bg-white/5 active:scale-95"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Log In
+                </Link>
+                <Link
+                  href="/register"
+                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-all duration-200 hover:bg-indigo-500 hover:shadow-lg hover:shadow-indigo-500/30 active:scale-95"
+                >
+                  Get Started
+                </Link>
+              </div>
+            )
+          )}
 
           {/* Mobile menu placeholder */}
           <button
